@@ -100,7 +100,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '$_greeting, ${user?.displayName ?? 'Pemilik'}',
+                              '$_greeting, ${user?.displayName ?? 'Mbak Umi'}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(

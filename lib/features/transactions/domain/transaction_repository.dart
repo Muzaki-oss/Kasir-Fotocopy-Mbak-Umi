@@ -1,4 +1,5 @@
 import '../../../core/database/app_database.dart';
+import 'financial_report.dart';
 
 class TransactionRecord {
   const TransactionRecord({required this.sale, required this.cashierName});
@@ -19,6 +20,12 @@ abstract interface class TransactionRepository {
     required String search,
     required String status,
   });
+
+  Stream<FinancialReportData> watchFinancialReport(
+    FinancialReportFilter filter,
+  );
+
+  Future<FinancialReportData> getFinancialReport(FinancialReportFilter filter);
 
   Future<List<SaleItem>> getItems(String saleId);
 

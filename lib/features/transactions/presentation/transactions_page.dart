@@ -8,7 +8,10 @@ import '../../../core/printing/thermal_receipt_printer.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../../products/domain/product_repository.dart';
 import '../../products/presentation/product_providers.dart';
+import '../data/financial_report_exporter.dart';
+import '../domain/financial_report.dart';
 import '../domain/transaction_repository.dart';
+import 'financial_overview_chart.dart';
 import 'transaction_providers.dart';
 
 class TransactionsPage extends ConsumerStatefulWidget {
@@ -22,10 +25,22 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   final _searchController = TextEditingController();
   String _status = 'Semua';
   String _paymentMethod = 'Semua';
+  ReportPeriod _period = ReportPeriod.all;
+  DateTime? _customStart;
+  DateTime? _customEnd;
   bool _hideAmounts = false;
 
   TransactionRepository get _repository =>
       ref.read(transactionRepositoryProvider);
+
+  FinancialReportFilter get _currentFilter => FinancialReportFilter(
+    search: _searchController.text,
+    status: _status,
+    paymentMethod: _paymentMethod,
+    period: _period,
+    customStart: _customStart,
+    customEnd: _customEnd,
+  );
 
   NumberFormat get _money =>
       NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
@@ -184,39 +199,70 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     }
   }
 
+  Future<void> _selectPeriod(ReportPeriod period) async {
+    if (period != ReportPeriod.custom) {
+      setState(() => _period = period);
+      return;
+    }
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      locale: const Locale('id', 'ID'),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 1),
+      initialDateRange: _customStart != null && _customEnd != null
+          ? DateTimeRange(start: _customStart!, end: _customEnd!)
+          : DateTimeRange(
+              start: now.subtract(const Duration(days: 6)),
+              end: now,
+            ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _period = ReportPeriod.custom;
+      _customStart = picked.start;
+      _customEnd = picked.end;
+    });
+  }
+
+  Future<void> _openExportSheet(FinancialReportData currentReport) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (sheetContext) => _ExportFinancialReportSheet(
+        repository: _repository,
+        initialFilter: _currentFilter,
+        initialReport: currentReport,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final transactions = _repository.watchTransactions(
-      search: _searchController.text,
-      status: _status,
-    );
+    final compact = MediaQuery.sizeOf(context).width < 520;
+    final reportStream = _repository.watchFinancialReport(_currentFilter);
     return Scaffold(
-      body: StreamBuilder<List<TransactionRecord>>(
-        stream: transactions,
+      body: StreamBuilder<FinancialReportData>(
+        stream: reportStream,
         builder: (context, snapshot) {
-          final allRecords = snapshot.data ?? const <TransactionRecord>[];
-          final records = allRecords.where((record) {
-            if (_paymentMethod != 'Semua' &&
-                record.sale.paymentMethod != _paymentMethod) {
-              return false;
-            }
-            return true;
-          }).toList();
-
-          final completedSales = records
-              .where((r) => r.sale.status == 'completed')
+          final report =
+              snapshot.data ??
+              FinancialReportData.empty(
+                periodLabel: _currentFilter.describePeriod(),
+                statusFilter: _status,
+                paymentMethodFilter: _paymentMethod,
+              );
+          final records = report.transactions
+              .map(
+                (row) => TransactionRecord(
+                  sale: row.sale,
+                  cashierName: row.cashierName,
+                ),
+              )
               .toList();
-          final cancelledCount = records
-              .where((r) => r.sale.status == 'voided')
-              .length;
-          final totalRevenue = completedSales.fold<int>(
-            0,
-            (sum, r) => sum + r.sale.total,
-          );
-          final averageSale = completedSales.isEmpty
-              ? 0
-              : (totalRevenue / completedSales.length).round();
 
           return CustomScrollView(
             slivers: [
@@ -275,7 +321,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Rincian, edit & hapus transaksi penjualan',
+                                  'Keuangan, grafik & eksport laporan PDF/Excel',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -285,6 +331,25 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 ),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: snapshot.hasData
+                                ? () => _openExportSheet(report)
+                                : null,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: AppTheme.brandBlue,
+                              minimumSize: const Size(0, 38),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: compact ? 10 : 14,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.file_download_outlined,
+                              size: 18,
+                            ),
+                            label: Text(compact ? 'Export' : 'Export Laporan'),
                           ),
                         ],
                       ),
@@ -298,13 +363,21 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                         0,
                       ),
                       child: _FloatingTransactionSummaryCard(
-                        revenueText: _displayMoney(totalRevenue),
-                        averageText: _displayMoney(averageSale),
-                        completedCount: completedSales.length,
-                        cancelledCount: cancelledCount,
+                        revenueText: _displayMoney(report.totalRevenue),
+                        profitText: _displayMoney(report.totalProfit),
+                        costText: _displayMoney(report.totalCost),
+                        averageText: _displayMoney(report.averageSale),
+                        completedCount: report.completedCount,
+                        cancelledCount: report.cancelledCount,
+                        marginPercent: report.profitMarginPercent,
+                        period: _period,
+                        onPeriodSelected: _selectPeriod,
                         hideAmounts: _hideAmounts,
                         onToggleHide: () =>
                             setState(() => _hideAmounts = !_hideAmounts),
+                        onExport: snapshot.hasData
+                            ? () => _openExportSheet(report)
+                            : null,
                       ),
                     ),
                   ],
@@ -319,6 +392,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 ),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
+                    if (snapshot.hasData) ...[
+                      FinancialOverviewCharts(
+                        report: report,
+                        hideAmounts: _hideAmounts,
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     TextField(
                       controller: _searchController,
                       onChanged: (_) => setState(() {}),
@@ -436,19 +516,31 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
 class _FloatingTransactionSummaryCard extends StatelessWidget {
   const _FloatingTransactionSummaryCard({
     required this.revenueText,
+    required this.profitText,
+    required this.costText,
     required this.averageText,
     required this.completedCount,
     required this.cancelledCount,
+    required this.marginPercent,
+    required this.period,
+    required this.onPeriodSelected,
     required this.hideAmounts,
     required this.onToggleHide,
+    required this.onExport,
   });
 
   final String revenueText;
+  final String profitText;
+  final String costText;
   final String averageText;
   final int completedCount;
   final int cancelledCount;
+  final double marginPercent;
+  final ReportPeriod period;
+  final ValueChanged<ReportPeriod> onPeriodSelected;
   final bool hideAmounts;
   final VoidCallback onToggleHide;
+  final VoidCallback? onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -502,19 +594,79 @@ class _FloatingTransactionSummaryCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              revenueText,
-              style: const TextStyle(
-                color: AppTheme.navy,
-                fontSize: 27,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
-                fontFeatures: AppTheme.tabularNumbers,
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    revenueText,
+                    style: const TextStyle(
+                      color: AppTheme.navy,
+                      fontSize: 27,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5,
+                      fontFeatures: AppTheme.tabularNumbers,
+                    ),
+                  ),
+                ),
               ),
+              if (onExport != null) ...[
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: onExport,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    side: BorderSide(
+                      color: AppTheme.brandBlue.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  icon: const Icon(Icons.summarize_outlined, size: 15),
+                  label: const Text(
+                    'PDF / Excel',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final p in ReportPeriod.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => onPeriodSelected(p),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: period == p
+                              ? AppTheme.brandBlue
+                              : AppTheme.surfaceBg,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          p.label,
+                          style: TextStyle(
+                            color: period == p ? Colors.white : AppTheme.muted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 14),
@@ -526,9 +678,9 @@ class _FloatingTransactionSummaryCard extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: _SummaryMiniItem(
-                    label: 'Selesai',
-                    value: '$completedCount',
-                    sub: 'transaksi',
+                    label: 'Laba Bersih',
+                    value: profitText,
+                    sub: 'Margin ${marginPercent.toStringAsFixed(1)}%',
                     color: AppTheme.green,
                   ),
                 ),
@@ -538,9 +690,9 @@ class _FloatingTransactionSummaryCard extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: _SummaryMiniItem(
-                    label: 'Rata-rata',
-                    value: averageText,
-                    sub: 'per struk',
+                    label: 'HPP / Modal',
+                    value: costText,
+                    sub: 'Rata2 $averageText',
                     color: AppTheme.brandBlue,
                   ),
                 ),
@@ -550,10 +702,12 @@ class _FloatingTransactionSummaryCard extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: _SummaryMiniItem(
-                    label: 'Dibatalkan',
-                    value: '$cancelledCount',
-                    sub: 'transaksi',
-                    color: cancelledCount > 0 ? AppTheme.red : AppTheme.muted,
+                    label: 'Transaksi',
+                    value: '$completedCount selesai',
+                    sub: cancelledCount > 0
+                        ? '$cancelledCount batal'
+                        : '0 batal',
+                    color: cancelledCount > 0 ? AppTheme.amber : AppTheme.navy,
                   ),
                 ),
               ),
@@ -1698,6 +1852,396 @@ class _CancelSaleDialogState extends State<_CancelSaleDialog> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportFinancialReportSheet extends StatefulWidget {
+  const _ExportFinancialReportSheet({
+    required this.repository,
+    required this.initialFilter,
+    required this.initialReport,
+  });
+
+  final TransactionRepository repository;
+  final FinancialReportFilter initialFilter;
+  final FinancialReportData initialReport;
+
+  @override
+  State<_ExportFinancialReportSheet> createState() =>
+      _ExportFinancialReportSheetState();
+}
+
+class _ExportFinancialReportSheetState
+    extends State<_ExportFinancialReportSheet> {
+  ReportExportFormat _format = ReportExportFormat.pdf;
+  late FinancialReportFilter _filter;
+  late FinancialReportData _report;
+  bool _loadingReport = false;
+  bool _exporting = false;
+
+  NumberFormat get _money =>
+      NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+
+  @override
+  void initState() {
+    super.initState();
+    _filter = widget.initialFilter;
+    _report = widget.initialReport;
+  }
+
+  Future<void> _changePeriod(ReportPeriod period) async {
+    DateTime? start = _filter.customStart;
+    DateTime? end = _filter.customEnd;
+
+    if (period == ReportPeriod.custom) {
+      final now = DateTime.now();
+      final picked = await showDateRangePicker(
+        context: context,
+        locale: const Locale('id', 'ID'),
+        firstDate: DateTime(2020),
+        lastDate: DateTime(now.year + 1),
+        initialDateRange: start != null && end != null
+            ? DateTimeRange(start: start, end: end)
+            : DateTimeRange(
+                start: now.subtract(const Duration(days: 6)),
+                end: now,
+              ),
+      );
+      if (picked == null || !mounted) return;
+      start = picked.start;
+      end = picked.end;
+    }
+
+    final nextFilter = FinancialReportFilter(
+      search: _filter.search,
+      status: _filter.status,
+      paymentMethod: _filter.paymentMethod,
+      period: period,
+      customStart: start,
+      customEnd: end,
+    );
+
+    setState(() {
+      _filter = nextFilter;
+      _loadingReport = true;
+    });
+    try {
+      final data = await widget.repository.getFinancialReport(nextFilter);
+      if (!mounted) return;
+      setState(() {
+        _report = data;
+        _loadingReport = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadingReport = false);
+      _showToast('Gagal memuat data laporan: $error');
+    }
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _saveToDevice() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final saved = await FinancialReportExporter.saveToDevice(
+        _report,
+        _format,
+      );
+      if (!mounted) return;
+      setState(() => _exporting = false);
+      if (saved != null) {
+        Navigator.pop(context);
+        _showToast('Laporan ${_format.label} berhasil disimpan.');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _exporting = false);
+      _showToast('Gagal menyimpan laporan: $error');
+    }
+  }
+
+  Future<void> _shareReport() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      await FinancialReportExporter.shareReport(_report, _format);
+      if (!mounted) return;
+      setState(() => _exporting = false);
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _exporting = false);
+      _showToast('Gagal membagikan laporan: $error');
+    }
+  }
+
+  Future<void> _printPdf() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      await FinancialReportExporter.printPdf(_report);
+      if (!mounted) return;
+      setState(() => _exporting = false);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _exporting = false);
+      _showToast('Gagal mencetak PDF: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F0FA),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.assessment_outlined,
+                    color: AppTheme.brandBlue,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Export Laporan Keuangan',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.ink,
+                        ),
+                      ),
+                      Text(
+                        _report.periodLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Periode Laporan',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: AppTheme.ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final p in ReportPeriod.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(p.label),
+                        selected: _filter.period == p,
+                        showCheckmark: false,
+                        onSelected: _exporting ? null : (_) => _changePeriod(p),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.softFill,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.cardBorder),
+              ),
+              child: _loadingReport
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 18),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : Column(
+                      children: [
+                        _DetailRow(
+                          label: 'Total Omzet (${_report.completedCount} trx)',
+                          value: _money.format(_report.totalRevenue),
+                          bold: true,
+                        ),
+                        _DetailRow(
+                          label: 'Total HPP / Modal',
+                          value: _money.format(_report.totalCost),
+                        ),
+                        _DetailRow(
+                          label:
+                              'Laba Bersih (${_report.profitMarginPercent.toStringAsFixed(1)}%)',
+                          value: _money.format(_report.totalProfit),
+                          bold: true,
+                          accent: AppTheme.green,
+                        ),
+                        _DetailRow(
+                          label: 'Item Terjual / Dibatalkan',
+                          value:
+                              '${_report.totalItemsSold} qty / ${_report.cancelledCount} batal',
+                        ),
+                      ],
+                    ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Format File Laporan',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: AppTheme.ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (final fmt in ReportExportFormat.values) ...[
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _exporting
+                          ? null
+                          : () => setState(() => _format = fmt),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: _format == fmt
+                              ? const Color(0xFFE6F0FA)
+                              : AppTheme.softFill,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _format == fmt
+                                ? AppTheme.brandBlue
+                                : AppTheme.cardBorder,
+                            width: _format == fmt ? 1.8 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  fmt == ReportExportFormat.pdf
+                                      ? Icons.picture_as_pdf_outlined
+                                      : Icons.table_chart_outlined,
+                                  size: 18,
+                                  color: fmt == ReportExportFormat.pdf
+                                      ? AppTheme.red
+                                      : AppTheme.green,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    fmt.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: _format == fmt
+                                          ? AppTheme.brandBlue
+                                          : AppTheme.ink,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              fmt.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (fmt == ReportExportFormat.pdf) const SizedBox(width: 10),
+                ],
+              ],
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: _exporting || _loadingReport ? null : _saveToDevice,
+              icon: _exporting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_alt_rounded, size: 19),
+              label: Text(
+                _exporting ? 'Menyiapkan file...' : 'Simpan ${_format.label}',
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _exporting || _loadingReport
+                        ? null
+                        : _shareReport,
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: const Text('Bagikan'),
+                  ),
+                ),
+                if (_format == ReportExportFormat.pdf) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _exporting || _loadingReport
+                          ? null
+                          : _printPdf,
+                      icon: const Icon(Icons.print_rounded, size: 18),
+                      label: const Text('Cetak PDF'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
       ),
     );

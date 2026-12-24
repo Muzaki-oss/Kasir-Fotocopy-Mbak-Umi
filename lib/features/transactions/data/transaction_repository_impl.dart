@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
+import '../domain/financial_report.dart';
 import '../domain/transaction_repository.dart';
 
 class TransactionRepositoryImpl implements TransactionRepository {
@@ -47,6 +48,298 @@ class TransactionRepositoryImpl implements TransactionRepository {
             ),
           )
           .toList(),
+    );
+  }
+
+  @override
+  Stream<FinancialReportData> watchFinancialReport(
+    FinancialReportFilter filter,
+  ) {
+    return _database
+        .customSelect(
+          'SELECT 1',
+          readsFrom: {
+            _database.sales,
+            _database.saleItems,
+            _database.products,
+            _database.users,
+          },
+        )
+        .watch()
+        .asyncMap((_) => getFinancialReport(filter));
+  }
+
+  @override
+  Future<FinancialReportData> getFinancialReport(
+    FinancialReportFilter filter,
+  ) async {
+    final (startDate, endDate) = filter.resolveDateBounds();
+
+    final query = _database.select(_database.sales).join([
+      innerJoin(
+        _database.users,
+        _database.users.id.equalsExp(_database.sales.createdBy),
+      ),
+    ]);
+
+    if (filter.status == 'Selesai') {
+      query.where(_database.sales.status.equals('completed'));
+    } else if (filter.status == 'Dibatalkan') {
+      query.where(_database.sales.status.equals('voided'));
+    }
+
+    if (filter.paymentMethod != 'Semua') {
+      query.where(_database.sales.paymentMethod.equals(filter.paymentMethod));
+    }
+
+    final term = filter.search.trim();
+    if (term.isNotEmpty) {
+      query.where(_database.sales.number.like('%$term%'));
+    }
+
+    if (startDate != null) {
+      query.where(_database.sales.createdAt.isBiggerOrEqualValue(startDate));
+    }
+    if (endDate != null) {
+      query.where(_database.sales.createdAt.isSmallerOrEqualValue(endDate));
+    }
+
+    query.orderBy([
+      OrderingTerm(
+        expression: _database.sales.createdAt,
+        mode: OrderingMode.desc,
+      ),
+    ]);
+
+    final joinedRows = await query.get();
+    final salesList = joinedRows
+        .map(
+          (row) => (
+            sale: row.readTable(_database.sales),
+            cashierName: row.readTable(_database.users).displayName,
+          ),
+        )
+        .toList();
+
+    if (salesList.isEmpty) {
+      return FinancialReportData(
+        periodLabel: filter.describePeriod(),
+        generatedAt: DateTime.now(),
+        statusFilter: filter.status,
+        paymentMethodFilter: filter.paymentMethod,
+        startDate: startDate,
+        endDate: endDate,
+        completedCount: 0,
+        cancelledCount: 0,
+        totalRevenue: 0,
+        totalCost: 0,
+        totalProfit: 0,
+        averageSale: 0,
+        totalItemsSold: 0,
+        goodsRevenue: 0,
+        goodsCost: 0,
+        goodsProfit: 0,
+        goodsItemsSold: 0,
+        servicesRevenue: 0,
+        servicesCost: 0,
+        servicesProfit: 0,
+        servicesItemsSold: 0,
+        paymentBreakdown: const {
+          'Tunai': PaymentMethodSummary(method: 'Tunai', count: 0, total: 0),
+          'Transfer': PaymentMethodSummary(
+            method: 'Transfer',
+            count: 0,
+            total: 0,
+          ),
+          'QRIS': PaymentMethodSummary(method: 'QRIS', count: 0, total: 0),
+        },
+        dailySeries: const [],
+        transactions: const [],
+        itemBreakdown: const [],
+      );
+    }
+
+    final saleIds = salesList.map((e) => e.sale.id).toList();
+    final allItems = await (_database.select(
+      _database.saleItems,
+    )..where((i) => i.saleId.isIn(saleIds))).get();
+    final products = await _database.select(_database.products).get();
+    final productTypeById = {for (final p in products) p.id: p.itemType};
+
+    final itemsBySaleId = <String, List<SaleItem>>{};
+    for (final item in allItems) {
+      itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
+    }
+
+    var completedCount = 0;
+    var cancelledCount = 0;
+    var totalRevenue = 0;
+    var totalCost = 0;
+    var totalItemsSold = 0;
+    var goodsRevenue = 0;
+    var goodsCost = 0;
+    var goodsItemsSold = 0;
+    var servicesRevenue = 0;
+    var servicesCost = 0;
+    var servicesItemsSold = 0;
+
+    final paymentCounts = <String, int>{'Tunai': 0, 'Transfer': 0, 'QRIS': 0};
+    final paymentTotals = <String, int>{'Tunai': 0, 'Transfer': 0, 'QRIS': 0};
+    final dailyAcc =
+        <DateTime, ({int revenue, int cost, int profit, int count})>{};
+    final productAcc =
+        <
+          String,
+          ({
+            String sku,
+            String name,
+            String itemType,
+            int qty,
+            int revenue,
+            int cost,
+          })
+        >{};
+
+    final transactionRows = <TransactionReportRow>[];
+
+    for (final entry in salesList) {
+      final sale = entry.sale;
+      final items = itemsBySaleId[sale.id] ?? const <SaleItem>[];
+      final saleItemQty = items.fold<int>(0, (sum, i) => sum + i.quantity);
+      final saleItemCost = items.fold<int>(0, (sum, i) => sum + i.totalCost);
+      final saleProfit = sale.total - saleItemCost;
+
+      transactionRows.add(
+        TransactionReportRow(
+          sale: sale,
+          cashierName: entry.cashierName,
+          itemCount: saleItemQty,
+          totalCost: saleItemCost,
+          profit: saleProfit,
+        ),
+      );
+
+      if (sale.status == 'completed') {
+        completedCount++;
+        totalRevenue += sale.total;
+        totalCost += saleItemCost;
+        totalItemsSold += saleItemQty;
+
+        paymentCounts[sale.paymentMethod] =
+            (paymentCounts[sale.paymentMethod] ?? 0) + 1;
+        paymentTotals[sale.paymentMethod] =
+            (paymentTotals[sale.paymentMethod] ?? 0) + sale.total;
+
+        final dayKey = DateTime(
+          sale.createdAt.year,
+          sale.createdAt.month,
+          sale.createdAt.day,
+        );
+        final prevDay = dailyAcc[dayKey];
+        dailyAcc[dayKey] = (
+          revenue: (prevDay?.revenue ?? 0) + sale.total,
+          cost: (prevDay?.cost ?? 0) + saleItemCost,
+          profit: (prevDay?.profit ?? 0) + saleProfit,
+          count: (prevDay?.count ?? 0) + 1,
+        );
+
+        for (final item in items) {
+          final itemType = productTypeById[item.productId] ?? 'barang';
+          if (itemType == 'jasa') {
+            servicesRevenue += item.lineTotal;
+            servicesCost += item.totalCost;
+            servicesItemsSold += item.quantity;
+          } else {
+            goodsRevenue += item.lineTotal;
+            goodsCost += item.totalCost;
+            goodsItemsSold += item.quantity;
+          }
+
+          final prevProduct = productAcc[item.productId];
+          productAcc[item.productId] = (
+            sku: item.sku,
+            name: item.productName,
+            itemType: itemType,
+            qty: (prevProduct?.qty ?? 0) + item.quantity,
+            revenue: (prevProduct?.revenue ?? 0) + item.lineTotal,
+            cost: (prevProduct?.cost ?? 0) + item.totalCost,
+          );
+        }
+      } else if (sale.status == 'voided') {
+        cancelledCount++;
+      }
+    }
+
+    final sortedDays = dailyAcc.keys.toList()..sort();
+    final dailySeries = sortedDays
+        .map(
+          (day) => DailyFinancialPoint(
+            date: day,
+            revenue: dailyAcc[day]!.revenue,
+            cost: dailyAcc[day]!.cost,
+            profit: dailyAcc[day]!.profit,
+            transactionCount: dailyAcc[day]!.count,
+          ),
+        )
+        .toList();
+
+    final itemBreakdown =
+        productAcc.entries
+            .map(
+              (e) => ProductSalesSummary(
+                productId: e.key,
+                sku: e.value.sku,
+                productName: e.value.name,
+                itemType: e.value.itemType,
+                quantity: e.value.qty,
+                revenue: e.value.revenue,
+                cost: e.value.cost,
+                profit: e.value.revenue - e.value.cost,
+              ),
+            )
+            .toList()
+          ..sort((a, b) => b.revenue.compareTo(a.revenue));
+
+    final paymentBreakdown = <String, PaymentMethodSummary>{
+      for (final method in paymentTotals.keys)
+        method: PaymentMethodSummary(
+          method: method,
+          count: paymentCounts[method] ?? 0,
+          total: paymentTotals[method] ?? 0,
+        ),
+    };
+
+    final totalProfit = totalRevenue - totalCost;
+    final averageSale = completedCount == 0
+        ? 0
+        : (totalRevenue / completedCount).round();
+
+    return FinancialReportData(
+      periodLabel: filter.describePeriod(),
+      generatedAt: DateTime.now(),
+      statusFilter: filter.status,
+      paymentMethodFilter: filter.paymentMethod,
+      startDate: startDate,
+      endDate: endDate,
+      completedCount: completedCount,
+      cancelledCount: cancelledCount,
+      totalRevenue: totalRevenue,
+      totalCost: totalCost,
+      totalProfit: totalProfit,
+      averageSale: averageSale,
+      totalItemsSold: totalItemsSold,
+      goodsRevenue: goodsRevenue,
+      goodsCost: goodsCost,
+      goodsProfit: goodsRevenue - goodsCost,
+      goodsItemsSold: goodsItemsSold,
+      servicesRevenue: servicesRevenue,
+      servicesCost: servicesCost,
+      servicesProfit: servicesRevenue - servicesCost,
+      servicesItemsSold: servicesItemsSold,
+      paymentBreakdown: paymentBreakdown,
+      dailySeries: dailySeries,
+      transactions: transactionRows,
+      itemBreakdown: itemBreakdown,
     );
   }
 

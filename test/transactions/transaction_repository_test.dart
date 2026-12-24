@@ -6,6 +6,7 @@ import 'package:mba_umi_pos/features/cashier/domain/sale_request.dart';
 import 'package:mba_umi_pos/features/products/data/product_repository_impl.dart';
 import 'package:mba_umi_pos/features/products/domain/product_draft.dart';
 import 'package:mba_umi_pos/features/transactions/data/transaction_repository_impl.dart';
+import 'package:mba_umi_pos/features/transactions/domain/financial_report.dart';
 import 'package:mba_umi_pos/features/transactions/domain/transaction_repository.dart';
 
 void main() {
@@ -187,4 +188,71 @@ void main() {
     expect(await database.select(database.saleItems).get(), isEmpty);
     expect(await database.select(database.payments).get(), isEmpty);
   });
+
+  test(
+    'getFinancialReport aggregates revenue, cost, profit, jasa vs barang, and excludes voided sales',
+    () async {
+      await products.save(
+        ProductDraft(
+          sku: 'FC-BW',
+          name: 'Fotocopy B/W',
+          itemType: 'jasa',
+          categoryId: (await products.getCategories()).first.id,
+          unitId: (await products.getUnits()).first.id,
+          costPrice: 100,
+          salePrice: 300,
+          stock: 0,
+          minimumStock: 0,
+        ),
+      );
+      final serviceId =
+          (await products
+                  .watchProducts(search: 'FC-BW', includeInactive: true)
+                  .first)
+              .single
+              .product
+              .id;
+
+      await sales.completeSale(
+        SaleRequest(
+          lines: [SaleLineRequest(productId: serviceId, quantity: 10)],
+          paymentMethod: 'QRIS',
+          amountTendered: 3000,
+          userId: 'cashier-user',
+        ),
+      );
+
+      // Initial sale in setUp: 2 * 200 = 400 (cost 200, profit 200, Tunai, Barang)
+      // Service sale above: 10 * 300 = 3000 (cost 1000, profit 2000, QRIS, Jasa)
+      final report = await transactions.getFinancialReport(
+        const FinancialReportFilter(period: ReportPeriod.all),
+      );
+      expect(report.completedCount, 2);
+      expect(report.cancelledCount, 0);
+      expect(report.totalRevenue, 3400);
+      expect(report.totalCost, 1200);
+      expect(report.totalProfit, 2200);
+      expect(report.goodsRevenue, 400);
+      expect(report.servicesRevenue, 3000);
+      expect(report.paymentBreakdown['Tunai']?.total, 400);
+      expect(report.paymentBreakdown['QRIS']?.total, 3000);
+      expect(report.dailySeries, hasLength(1));
+      expect(report.itemBreakdown, hasLength(2));
+
+      // Cancel the initial goods sale -> only QRIS Jasa remains in active financial totals
+      await transactions.cancelSale(
+        saleId: saleId,
+        actorId: 'owner-user',
+        reason: 'Pembeli batal',
+      );
+      final afterCancel = await transactions.getFinancialReport(
+        const FinancialReportFilter(period: ReportPeriod.all),
+      );
+      expect(afterCancel.completedCount, 1);
+      expect(afterCancel.cancelledCount, 1);
+      expect(afterCancel.totalRevenue, 3000);
+      expect(afterCancel.totalCost, 1000);
+      expect(afterCancel.totalProfit, 2000);
+    },
+  );
 }
