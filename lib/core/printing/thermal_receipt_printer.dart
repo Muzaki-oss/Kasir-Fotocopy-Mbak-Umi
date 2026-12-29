@@ -1,61 +1,23 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 
 import '../../app/theme/app_theme.dart';
+import '../../features/printer/data/esc_pos_receipt_builder.dart';
+import '../../features/printer/data/thermal_printer_service.dart';
+import '../../features/printer/domain/thermal_printer_models.dart';
+import '../../features/printer/presentation/printer_providers.dart';
 
-enum ThermalPaperSize {
-  mm58('58 mm', 'Printer mini / portable', PdfPageFormat.roll57),
-  mm80('80 mm', 'Printer kasir standar', PdfPageFormat.roll80);
-
-  const ThermalPaperSize(this.label, this.description, this.format);
-
-  final String label;
-  final String description;
-  final PdfPageFormat format;
-}
-
-class ThermalReceiptItem {
-  const ThermalReceiptItem({
-    required this.name,
-    required this.quantity,
-    required this.unitPrice,
-    required this.lineTotal,
-  });
-
-  final String name;
-  final int quantity;
-  final int unitPrice;
-  final int lineTotal;
-}
-
-class ThermalReceiptData {
-  const ThermalReceiptData({
-    required this.number,
-    required this.createdAt,
-    required this.cashierName,
-    required this.paymentMethod,
-    required this.subtotal,
-    required this.total,
-    required this.paid,
-    required this.change,
-    required this.items,
-  });
-
-  final String number;
-  final DateTime createdAt;
-  final String cashierName;
-  final String paymentMethod;
-  final int subtotal;
-  final int total;
-  final int paid;
-  final int change;
-  final List<ThermalReceiptItem> items;
-}
+export '../../features/printer/domain/thermal_printer_models.dart'
+    show
+        ThermalConnectionType,
+        ThermalPaperSize,
+        ThermalPrinterSettings,
+        ThermalReceiptData,
+        ThermalReceiptItem;
 
 class ThermalReceiptPrinter {
   ThermalReceiptPrinter._();
@@ -63,150 +25,36 @@ class ThermalReceiptPrinter {
   static Future<Uint8List> buildPdf(
     ThermalReceiptData data, {
     ThermalPaperSize paperSize = ThermalPaperSize.mm58,
-  }) async {
-    final doc = pw.Document();
-    final money = NumberFormat.currency(
-      locale: 'id_ID',
-      symbol: 'Rp ',
-      decimalDigits: 0,
+    ThermalPrinterSettings? settings,
+  }) {
+    final effective = (settings ?? const ThermalPrinterSettings()).copyWith(
+      paperSize: paperSize,
     );
-    final dateText = DateFormat(
-      'dd/MM/yyyy HH:mm',
-      'id_ID',
-    ).format(data.createdAt);
-
-    final is58 = paperSize == ThermalPaperSize.mm58;
-    final titleSize = is58 ? 11.0 : 13.0;
-    final bodySize = is58 ? 8.0 : 9.5;
-    final smallSize = is58 ? 7.0 : 8.5;
-
-    final pageFormat = paperSize.format.copyWith(
-      marginLeft: 4 * PdfPageFormat.mm,
-      marginRight: 4 * PdfPageFormat.mm,
-      marginTop: 4 * PdfPageFormat.mm,
-      marginBottom: 6 * PdfPageFormat.mm,
-    );
-
-    pw.Widget dashedDivider() => pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(vertical: 4),
-      child: pw.Text(
-        '-' * (is58 ? 32 : 44),
-        maxLines: 1,
-        style: pw.TextStyle(fontSize: smallSize, color: PdfColors.grey700),
-      ),
-    );
-
-    pw.Widget rowLine(String left, String right, {bool bold = false}) =>
-        pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
-          child: pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Expanded(
-                child: pw.Text(
-                  left,
-                  style: pw.TextStyle(
-                    fontSize: bodySize,
-                    fontWeight: bold
-                        ? pw.FontWeight.bold
-                        : pw.FontWeight.normal,
-                  ),
-                ),
-              ),
-              pw.SizedBox(width: 6),
-              pw.Text(
-                right,
-                style: pw.TextStyle(
-                  fontSize: bodySize,
-                  fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-                ),
-              ),
-            ],
-          ),
-        );
-
-    doc.addPage(
-      pw.Page(
-        pageFormat: pageFormat,
-        build: (context) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-          children: [
-            pw.Text(
-              'FOTOCOPY MBAK UMI',
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(
-                fontSize: titleSize,
-                fontWeight: pw.FontWeight.bold,
-              ),
-            ),
-            pw.SizedBox(height: 2),
-            pw.Text(
-              'Fotocopy, Print & Alat Tulis Kantor',
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(fontSize: smallSize),
-            ),
-            dashedDivider(),
-            rowLine('No', data.number),
-            rowLine('Tanggal', dateText),
-            rowLine('Kasir', data.cashierName),
-            dashedDivider(),
-            for (final item in data.items) ...[
-              pw.Text(
-                item.name,
-                style: pw.TextStyle(
-                  fontSize: bodySize,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-              rowLine(
-                '${item.quantity} x ${money.format(item.unitPrice)}',
-                money.format(item.lineTotal),
-              ),
-              pw.SizedBox(height: 2),
-            ],
-            dashedDivider(),
-            rowLine('TOTAL', money.format(data.total), bold: true),
-            rowLine('Bayar (${data.paymentMethod})', money.format(data.paid)),
-            rowLine('Kembalian', money.format(data.change), bold: true),
-            dashedDivider(),
-            pw.SizedBox(height: 3),
-            pw.Text(
-              'Terima kasih atas kunjungan Anda!',
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(
-                fontSize: smallSize,
-                fontWeight: pw.FontWeight.bold,
-              ),
-            ),
-            pw.Text(
-              'Barang yang sudah dibeli tidak dapat ditukar.',
-              textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(fontSize: smallSize - 0.5),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    return doc.save();
+    return ThermalPrinterService.buildPdf(data, settings: effective);
   }
 
   static Future<void> printReceipt(
     ThermalReceiptData data, {
     ThermalPaperSize paperSize = ThermalPaperSize.mm58,
+    ThermalPrinterSettings? settings,
   }) async {
     await Printing.layoutPdf(
       name: 'Struk-${data.number}',
       format: paperSize.format,
-      onLayout: (_) => buildPdf(data, paperSize: paperSize),
+      onLayout: (_) => buildPdf(data, paperSize: paperSize, settings: settings),
     );
   }
 
   static Future<void> shareReceipt(
     ThermalReceiptData data, {
     ThermalPaperSize paperSize = ThermalPaperSize.mm58,
+    ThermalPrinterSettings? settings,
   }) async {
-    final bytes = await buildPdf(data, paperSize: paperSize);
+    final bytes = await buildPdf(
+      data,
+      paperSize: paperSize,
+      settings: settings,
+    );
     await Printing.sharePdf(bytes: bytes, filename: 'Struk-${data.number}.pdf');
   }
 
@@ -216,6 +64,7 @@ class ThermalReceiptPrinter {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Colors.white,
       builder: (sheetContext) => _ThermalPrintSheet(data: data),
@@ -223,20 +72,59 @@ class ThermalReceiptPrinter {
   }
 }
 
-class _ThermalPrintSheet extends StatefulWidget {
+class _ThermalPrintSheet extends ConsumerStatefulWidget {
   const _ThermalPrintSheet({required this.data});
 
   final ThermalReceiptData data;
 
   @override
-  State<_ThermalPrintSheet> createState() => _ThermalPrintSheetState();
+  ConsumerState<_ThermalPrintSheet> createState() => _ThermalPrintSheetState();
 }
 
-class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
-  ThermalPaperSize _paperSize = ThermalPaperSize.mm58;
+class _ThermalPrintSheetState extends ConsumerState<_ThermalPrintSheet> {
+  ThermalPaperSize? _paperOverride;
   bool _busy = false;
+  bool _showTextPreview = false;
 
-  Future<void> _run(Future<void> Function() action) async {
+  ThermalPrinterSettings _effectiveSettings(ThermalPrinterSettings base) {
+    if (_paperOverride == null) return base;
+    return base.copyWith(paperSize: _paperOverride);
+  }
+
+  Future<void> _printDirect(ThermalPrinterSettings settings) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(thermalPrinterServiceProvider)
+          .printDirect(widget.data, overrideSettings: settings);
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Struk ${widget.data.number} berhasil dicetak ke ${settings.targetLabel}.',
+            ),
+          ),
+        );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              error.toString().replaceFirst('FormatException: ', ''),
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _runFallback(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -245,17 +133,23 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _busy = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Gagal mencetak struk: $error')));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Gagal mencetak struk: $error')));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final settingsAsync = ref.watch(thermalPrinterSettingsProvider);
+    final baseSettings =
+        settingsAsync.asData?.value ?? const ThermalPrinterSettings();
+    final settings = _effectiveSettings(baseSettings);
+    final configured = settings.isConfigured;
+
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -263,8 +157,8 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
             Row(
               children: [
                 Container(
-                  width: 40,
-                  height: 40,
+                  width: 42,
+                  height: 42,
                   decoration: BoxDecoration(
                     color: const Color(0xFFE6F0FA),
                     borderRadius: BorderRadius.circular(12),
@@ -297,37 +191,125 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
                     ],
                   ),
                 ),
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          context.go('/printer');
+                        },
+                  icon: const Icon(Icons.settings_outlined, size: 17),
+                  label: const Text('Atur Printer'),
+                ),
               ],
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Pilih Ukuran Kertas Thermal',
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                color: AppTheme.ink,
+            const SizedBox(height: 14),
+            // Active Printer Card
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: configured
+                    ? AppTheme.green.withValues(alpha: 0.08)
+                    : const Color(0xFFFEF3C7).withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: configured
+                      ? AppTheme.green.withValues(alpha: 0.35)
+                      : AppTheme.gold.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    configured
+                        ? switch (settings.connectionType) {
+                            ThermalConnectionType.bluetooth =>
+                              Icons.bluetooth_connected_rounded,
+                            ThermalConnectionType.network => Icons.wifi_rounded,
+                            ThermalConnectionType.system => Icons.usb_rounded,
+                          }
+                        : Icons.print_disabled_outlined,
+                    color: configured
+                        ? AppTheme.green
+                        : const Color(0xFFB45309),
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          configured
+                              ? '${settings.connectionType.label} • ${settings.targetLabel}'
+                              : 'Printer Thermal Belum Diatur',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: AppTheme.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          configured
+                              ? 'Siap cetak langsung format ESC/POS (${settings.paperSize.label})'
+                              : 'Pilih printer Bluetooth / Wi-Fi / USB untuk cetak 1 ketuk',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Ukuran Kertas Thermal',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: AppTheme.ink,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _showTextPreview = !_showTextPreview),
+                  child: Text(
+                    _showTextPreview ? 'Tutup Pratinjau' : 'Pratinjau Struk',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
             Row(
               children: [
                 for (final size in ThermalPaperSize.values) ...[
                   Expanded(
                     child: InkWell(
                       borderRadius: BorderRadius.circular(14),
-                      onTap: () => setState(() => _paperSize = size),
+                      onTap: () => setState(() => _paperOverride = size),
                       child: Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: _paperSize == size
+                          color: settings.paperSize == size
                               ? const Color(0xFFE6F0FA)
                               : AppTheme.softFill,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: _paperSize == size
+                            color: settings.paperSize == size
                                 ? AppTheme.brandBlue
                                 : AppTheme.cardBorder,
-                            width: _paperSize == size ? 1.8 : 1,
+                            width: settings.paperSize == size ? 1.8 : 1,
                           ),
                         ),
                         child: Column(
@@ -338,7 +320,7 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 15,
-                                color: _paperSize == size
+                                color: settings.paperSize == size
                                     ? AppTheme.brandBlue
                                     : AppTheme.ink,
                               ),
@@ -346,6 +328,8 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
                             const SizedBox(height: 2),
                             Text(
                               size.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 11,
                                 color: AppTheme.muted,
@@ -360,42 +344,100 @@ class _ThermalPrintSheetState extends State<_ThermalPrintSheet> {
                 ],
               ],
             ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _run(
-                      () => ThermalReceiptPrinter.printReceipt(
-                        widget.data,
-                        paperSize: _paperSize,
-                      ),
+            if (_showTextPreview) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.cardBorder),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Text(
+                    EscPosReceiptBuilder.buildTextPreview(
+                      widget.data,
+                      settings: settings,
                     ),
-              icon: _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.print_rounded, size: 19),
-              label: Text(
-                _busy ? 'Menyiapkan struk...' : 'Cetak Struk Thermal',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      height: 1.35,
+                      color: AppTheme.ink,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _run(
-                      () => ThermalReceiptPrinter.shareReceipt(
-                        widget.data,
-                        paperSize: _paperSize,
-                      ),
-                    ),
-              icon: const Icon(Icons.share_outlined, size: 18),
-              label: const Text('Bagikan PDF / Kirim ke Aplikasi Printer'),
+            ],
+            const SizedBox(height: 16),
+            if (configured) ...[
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _printDirect(settings),
+                icon: _busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.print_rounded, size: 19),
+                label: Text(
+                  _busy
+                      ? 'Mengirim ke printer...'
+                      : 'Cetak Langsung (${settings.targetLabel})',
+                ),
+              ),
+              const SizedBox(height: 10),
+            ] else ...[
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        context.go('/printer');
+                      },
+                icon: const Icon(Icons.bluetooth_searching_rounded, size: 19),
+                label: const Text('Hubungkan Printer Thermal'),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _runFallback(
+                            () => ThermalReceiptPrinter.printReceipt(
+                              widget.data,
+                              paperSize: settings.paperSize,
+                              settings: settings,
+                            ),
+                          ),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+                    label: const Text('Cetak PDF'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _runFallback(
+                            () => ThermalReceiptPrinter.shareReceipt(
+                              widget.data,
+                              paperSize: settings.paperSize,
+                              settings: settings,
+                            ),
+                          ),
+                    icon: const Icon(Icons.share_outlined, size: 17),
+                    label: const Text('Bagikan PDF'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

@@ -10,6 +10,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/printing/thermal_receipt_printer.dart';
 import '../../../core/scanner/barcode_scanner_dialog.dart';
 import '../../auth/presentation/auth_controller.dart';
+import '../../printer/presentation/printer_providers.dart';
 import '../../products/domain/product_repository.dart';
 import '../../products/presentation/product_providers.dart';
 import '../domain/sale_repository.dart';
@@ -270,7 +271,28 @@ class _CashierPageState extends ConsumerState<CashierPage> {
         _cart.clear();
         _processingPayment = false;
       });
-      await _showReceipt(receipt, cartSnapshot, user.displayName);
+      final thermalData = ThermalReceiptData(
+        number: receipt.number,
+        createdAt: receipt.createdAt,
+        cashierName: user.displayName,
+        paymentMethod: receipt.paymentMethod,
+        subtotal: receipt.subtotal,
+        total: receipt.total,
+        paid: receipt.paid,
+        change: receipt.change,
+        items: cartSnapshot
+            .map(
+              (entry) => ThermalReceiptItem(
+                name: entry.record.product.name,
+                quantity: entry.quantity,
+                unitPrice: entry.record.product.salePrice,
+                lineTotal: entry.record.product.salePrice * entry.quantity,
+              ),
+            )
+            .toList(),
+      );
+      if (!mounted) return;
+      await _showReceipt(receipt, cartSnapshot, thermalData);
     } catch (error) {
       if (!mounted) return;
       setState(() => _processingPayment = false);
@@ -281,170 +303,17 @@ class _CashierPageState extends ConsumerState<CashierPage> {
   Future<void> _showReceipt(
     SaleReceipt receipt,
     List<_CartEntry> items,
-    String cashierName,
+    ThermalReceiptData thermalData,
   ) async {
     final money = _formatMoney;
-    final thermalData = ThermalReceiptData(
-      number: receipt.number,
-      createdAt: receipt.createdAt,
-      cashierName: cashierName,
-      paymentMethod: receipt.paymentMethod,
-      subtotal: receipt.subtotal,
-      total: receipt.total,
-      paid: receipt.paid,
-      change: receipt.change,
-      items: items
-          .map(
-            (entry) => ThermalReceiptItem(
-              name: entry.record.product.name,
-              quantity: entry.quantity,
-              unitPrice: entry.record.product.salePrice,
-              lineTotal: entry.record.product.salePrice * entry.quantity,
-            ),
-          )
-          .toList(),
-    );
-
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: AppTheme.green.withValues(alpha: 0.14),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.check_rounded,
-                      color: AppTheme.green,
-                      size: 32,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Transaksi Berhasil',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'FOTOCOPY MBAK UMI • ${receipt.number}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  DateFormat(
-                    'dd MMM yyyy, HH:mm',
-                    'id_ID',
-                  ).format(receipt.createdAt),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppTheme.muted, fontSize: 11),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppTheme.softFill,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppTheme.cardBorder),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final entry in items)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${entry.quantity}× ${entry.record.product.name}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                money.format(
-                                  entry.record.product.salePrice *
-                                      entry.quantity,
-                                ),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: AppTheme.tabularNumbers,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const Divider(height: 18),
-                      _ReceiptRow(
-                        label: 'Total',
-                        value: money.format(receipt.total),
-                        bold: true,
-                      ),
-                      const SizedBox(height: 6),
-                      _ReceiptRow(
-                        label: 'Pembayaran',
-                        value: receipt.paymentMethod,
-                      ),
-                      const SizedBox(height: 4),
-                      _ReceiptRow(
-                        label: 'Dibayar',
-                        value: money.format(receipt.paid),
-                      ),
-                      const SizedBox(height: 4),
-                      _ReceiptRow(
-                        label: 'Kembalian',
-                        value: money.format(receipt.change),
-                        accent: AppTheme.green,
-                        bold: true,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  onPressed: () => ThermalReceiptPrinter.showPrintDialog(
-                    dialogContext,
-                    thermalData,
-                  ),
-                  icon: const Icon(Icons.print_rounded, size: 19),
-                  label: const Text('Cetak Struk Thermal (58/80mm)'),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
-                  label: const Text('Transaksi Baru'),
-                ),
-              ],
-            ),
-          ),
-        ),
+      barrierDismissible: false,
+      builder: (dialogContext) => _ReceiptSuccessDialog(
+        receipt: receipt,
+        items: items,
+        thermalData: thermalData,
+        money: money,
       ),
     );
   }
@@ -523,6 +392,11 @@ class _CashierPageState extends ConsumerState<CashierPage> {
             ],
           ),
           actions: [
+            IconButton(
+              tooltip: 'Pengaturan Printer Thermal',
+              onPressed: () => context.go('/printer'),
+              icon: const Icon(Icons.print_outlined, color: AppTheme.brandBlue),
+            ),
             IconButton(
               tooltip: 'Scan barcode barang (F3)',
               onPressed: _openBarcodeScanner,
@@ -679,15 +553,7 @@ class _CashierPageState extends ConsumerState<CashierPage> {
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchController.text.isEmpty
-                        ? IconButton(
-                            tooltip: 'Scan barcode barang',
-                            onPressed: _openBarcodeScanner,
-                            icon: const Icon(
-                              Icons.qr_code_scanner_rounded,
-                              size: 20,
-                              color: AppTheme.brandBlue,
-                            ),
-                          )
+                        ? null
                         : IconButton(
                             tooltip: 'Kosongkan pencarian',
                             onPressed: () {
@@ -1943,6 +1809,314 @@ class _EditQuantityDialogState extends State<_EditQuantityDialog> {
         ),
         FilledButton(onPressed: _submit, child: const Text('Terapkan')),
       ],
+    );
+  }
+}
+
+class _ReceiptSuccessDialog extends ConsumerStatefulWidget {
+  const _ReceiptSuccessDialog({
+    required this.receipt,
+    required this.items,
+    required this.thermalData,
+    required this.money,
+  });
+
+  final SaleReceipt receipt;
+  final List<_CartEntry> items;
+  final ThermalReceiptData thermalData;
+  final NumberFormat money;
+
+  @override
+  ConsumerState<_ReceiptSuccessDialog> createState() =>
+      _ReceiptSuccessDialogState();
+}
+
+class _ReceiptSuccessDialogState extends ConsumerState<_ReceiptSuccessDialog> {
+  bool _printing = false;
+  bool _pdfBusy = false;
+
+  bool get _isBusy => _printing || _pdfBusy;
+
+  Future<void> _directPrint(ThermalPrinterSettings settings) async {
+    if (_isBusy) return;
+    setState(() => _printing = true);
+    try {
+      await ref
+          .read(thermalPrinterServiceProvider)
+          .printDirect(widget.thermalData, overrideSettings: settings);
+      if (!mounted) return;
+      setState(() => _printing = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Struk ${widget.receipt.number} dicetak ke ${settings.targetLabel}.',
+            ),
+          ),
+        );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _printing = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              error.toString().replaceFirst('FormatException: ', ''),
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _runPdfAction(Future<void> Function() action) async {
+    if (_isBusy) return;
+    setState(() => _pdfBusy = true);
+    try {
+      await action();
+      if (!mounted) return;
+      setState(() => _pdfBusy = false);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _pdfBusy = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Gagal memproses PDF: $error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settingsAsync = ref.watch(thermalPrinterSettingsProvider);
+    final settings =
+        settingsAsync.asData?.value ?? const ThermalPrinterSettings();
+    final configured = settings.isConfigured;
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppTheme.green.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: AppTheme.green,
+                    size: 32,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Transaksi Berhasil',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${settings.storeName} • ${widget.receipt.number}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppTheme.muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                DateFormat(
+                  'dd MMM yyyy, HH:mm',
+                  'id_ID',
+                ).format(widget.receipt.createdAt),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.muted, fontSize: 11),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppTheme.softFill,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.cardBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final entry in widget.items)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${entry.quantity}× ${entry.record.product.name}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.money.format(
+                                entry.record.product.salePrice * entry.quantity,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: AppTheme.tabularNumbers,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    const Divider(height: 18),
+                    _ReceiptRow(
+                      label: 'Total',
+                      value: widget.money.format(widget.receipt.total),
+                      bold: true,
+                    ),
+                    const SizedBox(height: 6),
+                    _ReceiptRow(
+                      label: 'Pembayaran',
+                      value: widget.receipt.paymentMethod,
+                    ),
+                    const SizedBox(height: 4),
+                    _ReceiptRow(
+                      label: 'Dibayar',
+                      value: widget.money.format(widget.receipt.paid),
+                    ),
+                    const SizedBox(height: 4),
+                    _ReceiptRow(
+                      label: 'Kembalian',
+                      value: widget.money.format(widget.receipt.change),
+                      accent: AppTheme.green,
+                      bold: true,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.tonalIcon(
+                onPressed: _isBusy
+                    ? null
+                    : () => configured
+                          ? _directPrint(settings)
+                          : ThermalReceiptPrinter.showPrintDialog(
+                              context,
+                              widget.thermalData,
+                            ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFE6F0FA),
+                  foregroundColor: AppTheme.brandBlue,
+                ),
+                icon: _printing
+                    ? const SizedBox(
+                        width: 17,
+                        height: 17,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.print_rounded, size: 19),
+                label: Text(
+                  _printing
+                      ? 'Mencetak struk...'
+                      : configured
+                      ? 'Cetak Print (${settings.targetLabel})'
+                      : 'Cetak Print (Atur Printer)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _isBusy
+                          ? null
+                          : () => _runPdfAction(
+                              () => ThermalReceiptPrinter.printReceipt(
+                                widget.thermalData,
+                                paperSize: settings.paperSize,
+                                settings: settings,
+                              ),
+                            ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: _pdfBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf_outlined, size: 17),
+                      label: const Text(
+                        'Cetak PDF',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _isBusy
+                          ? null
+                          : () => _runPdfAction(
+                              () => ThermalReceiptPrinter.shareReceipt(
+                                widget.thermalData,
+                                paperSize: settings.paperSize,
+                                settings: settings,
+                              ),
+                            ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: const Icon(Icons.share_outlined, size: 17),
+                      label: const Text(
+                        'Bagikan PDF',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+                label: const Text('Transaksi Baru'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

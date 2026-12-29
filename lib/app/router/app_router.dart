@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/cashier/presentation/cashier_page.dart';
 import '../../features/dashboard/presentation/dashboard_page.dart';
+import '../../features/printer/presentation/printer_settings_page.dart';
 import '../../features/products/presentation/products_page.dart';
 import '../../features/splash/presentation/splash_page.dart';
 import '../../features/transactions/presentation/transactions_page.dart';
@@ -33,6 +34,10 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
           GoRoute(
             path: '/transactions',
             builder: (_, _) => const TransactionsPage(),
+          ),
+          GoRoute(
+            path: '/printer',
+            builder: (_, _) => const PrinterSettingsPage(),
           ),
         ],
       ),

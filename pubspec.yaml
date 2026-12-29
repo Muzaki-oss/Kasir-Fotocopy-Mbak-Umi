@@ -53,7 +53,7 @@ dependencies:
   xml: ^7.0.1
   share_plus: ^13.3.1
   file_picker: ^13.6.3
-
+  print_bluetooth_thermal: ^1.2.5
 dev_dependencies:
   flutter_test:
     sdk: flutter

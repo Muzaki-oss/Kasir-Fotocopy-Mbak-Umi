@@ -23,13 +23,25 @@ class AppShell extends ConsumerWidget {
     return index < 0 ? 0 : index;
   }
 
+  int get _desktopSelectedIndex {
+    const desktopRoutes = [
+      '/dashboard',
+      '/cashier',
+      '/products',
+      '/transactions',
+      '/printer',
+    ];
+    final index = desktopRoutes.indexOf(location);
+    return index < 0 ? 0 : index;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     return Scaffold(
       body: Row(
         children: [
-          if (wide) _DesktopNavigation(selectedIndex: _selectedIndex),
+          if (wide) _DesktopNavigation(selectedIndex: _desktopSelectedIndex),
           Expanded(child: child),
         ],
       ),
@@ -105,6 +117,7 @@ class _DesktopNavigation extends ConsumerWidget {
       'Transaksi',
       '/transactions',
     ),
+    (Icons.print_outlined, Icons.print_rounded, 'Printer Thermal', '/printer'),
   ];
 
   @override

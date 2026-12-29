@@ -61,6 +61,37 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _printSale(TransactionRecord record) async {
+    try {
+      final items = await _repository.getItems(record.sale.id);
+      if (!mounted) return;
+      final sale = record.sale;
+      final thermalData = ThermalReceiptData(
+        number: sale.number,
+        createdAt: sale.createdAt,
+        cashierName: record.cashierName,
+        paymentMethod: sale.paymentMethod,
+        subtotal: sale.subtotal,
+        total: sale.total,
+        paid: sale.paid,
+        change: sale.change,
+        items: items
+            .map(
+              (item) => ThermalReceiptItem(
+                name: item.productName,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+                lineTotal: item.lineTotal,
+              ),
+            )
+            .toList(),
+      );
+      await ThermalReceiptPrinter.showPrintDialog(context, thermalData);
+    } catch (error) {
+      _showMessage('Gagal menyiapkan cetak struk: $error');
+    }
+  }
+
   Future<void> _openDetails(TransactionRecord record) async {
     try {
       final items = await _repository.getItems(record.sale.id);
@@ -492,6 +523,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 ),
                                 onOpenDetails: () =>
                                     _openDetails(records[index]),
+                                onPrint: () => _printSale(records[index]),
                                 onEdit: () => _editSale(records[index]),
                                 onCancel: () => _cancelSale(records[index]),
                                 onDelete: () => _deleteSale(records[index]),
@@ -777,6 +809,7 @@ class _TransactionTile extends StatelessWidget {
     required this.record,
     required this.amountText,
     required this.onOpenDetails,
+    required this.onPrint,
     required this.onEdit,
     required this.onCancel,
     required this.onDelete,
@@ -785,6 +818,7 @@ class _TransactionTile extends StatelessWidget {
   final TransactionRecord record;
   final String amountText;
   final VoidCallback onOpenDetails;
+  final VoidCallback onPrint;
   final VoidCallback onEdit;
   final VoidCallback onCancel;
   final VoidCallback onDelete;
@@ -891,6 +925,8 @@ class _TransactionTile extends StatelessWidget {
                 switch (value) {
                   case 'details':
                     onOpenDetails();
+                  case 'print':
+                    onPrint();
                   case 'edit':
                     onEdit();
                   case 'cancel':
@@ -909,6 +945,26 @@ class _TransactionTile extends StatelessWidget {
                       Flexible(
                         child: Text(
                           'Rincian Transaksi',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'print',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.print_rounded,
+                        size: 18,
+                        color: AppTheme.brandBlue,
+                      ),
+                      SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          'Cetak Struk Thermal',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
